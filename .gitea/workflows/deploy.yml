@@ -1,0 +1,146 @@
+name: Deploy to Production Server
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    name: Run Tests
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: actions-rs/toolchain@v1
+        with:
+          toolchain: stable
+          override: true
+          components: rustfmt, clippy
+
+      - name: Cache Rust dependencies
+        uses: actions/cache@v3
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Run cargo fmt check
+        run: cargo fmt --all -- --check
+
+      - name: Run cargo clippy
+        run: cargo clippy --all-targets --all-features -- -D warnings
+
+      - name: Run cargo test
+        run: cargo test --verbose
+
+      - name: Run cargo build
+        run: cargo build --release
+
+  deploy:
+    runs-on: ubuntu-latest
+    name: Deploy via SSH
+    needs: test
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup SSH key
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/id_rsa
+          chmod 600 ~/.ssh/id_rsa
+          ssh-keyscan -H ${{ secrets.SERVER_ADDRESS }} >> ~/.ssh/known_hosts
+
+      - name: Deploy to server
+        env:
+          SERVER_USER: ${{ secrets.SERVER_USERNAME }}
+          SERVER_PASS: ${{ secrets.SERVER_PASSWORD }}
+          SERVER_ADDR: ${{ secrets.SERVER_ADDRESS }}
+          DEPLOY_DIR: ${{ secrets.DEPLOY_DIRECTORY }}
+          CONTAINER_NAME: ${{ secrets.CONTAINER_NAME || 'chans_trmnl_server' }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          ssh -o StrictHostKeyChecking=no $SERVER_USER@$SERVER_ADDR << 'EOF'
+            set -e
+
+            echo "🚀 Starting deployment..."
+
+            # Navigate to deployment directory or create it
+            if [ ! -d "${{ env.DEPLOY_DIR }}" ]; then
+              echo "📁 Creating deployment directory: ${{ env.DEPLOY_DIR }}"
+              mkdir -p ${{ env.DEPLOY_DIR }}
+            fi
+
+            cd ${{ env.DEPLOY_DIR }}
+
+            # Clone or update repository
+            if [ -d ".git" ]; then
+              echo "📥 Updating existing repository..."
+              git fetch origin
+              git reset --hard origin/main || git reset --hard origin/master
+              git clean -fd
+            else
+              echo "📥 Cloning repository..."
+              git clone ${{ env.REPO_URL }} .
+            fi
+
+            echo "🛑 Stopping and removing existing containers..."
+
+            # Kill existing containers with the same name/project
+            if podman ps -a --format "{{.Names}}" | grep -q "${{ env.CONTAINER_NAME }}"; then
+              echo "Found existing containers with name ${{ env.CONTAINER_NAME }}"
+              podman-compose down --remove-orphans || true
+              podman kill $(podman ps -q --filter "name=${{ env.CONTAINER_NAME }}") 2>/dev/null || true
+              podman rm -f $(podman ps -aq --filter "name=${{ env.CONTAINER_NAME }}") 2>/dev/null || true
+            fi
+
+            # Clean up any orphaned containers from this project
+            podman container prune -f || true
+            podman image prune -f || true
+
+            echo "🏗️ Building and starting new containers..."
+
+            # Start new containers in production mode
+            podman-compose --profile prod up -d --build
+
+            echo "✅ Deployment completed successfully!"
+
+            # Show running containers for verification
+            echo "📋 Currently running containers:"
+            podman ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
+
+          EOF
+
+      - name: Verify deployment
+        env:
+          SERVER_USER: ${{ secrets.SERVER_USERNAME }}
+          SERVER_ADDR: ${{ secrets.SERVER_ADDRESS }}
+        run: |
+          ssh -o StrictHostKeyChecking=no $SERVER_USER@$SERVER_ADDR << 'EOF'
+            echo "🔍 Verifying deployment..."
+
+            # Wait a moment for containers to fully start
+            sleep 5
+
+            # Check if containers are running
+            if podman ps --format "{{.Names}}" | grep -q "chans_trmnl_server"; then
+              echo "✅ Containers are running successfully"
+              podman ps --filter "name=chans_trmnl_server"
+            else
+              echo "❌ No containers found running"
+              exit 1
+            fi
+
+          EOF
+
+      - name: Cleanup SSH key
+        if: always()
+        run: |
+          rm -f ~/.ssh/id_rsa

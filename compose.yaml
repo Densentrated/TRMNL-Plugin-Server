@@ -1,0 +1,41 @@
+services:
+  actix-dev:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: development
+    #ports:
+    #  - "${PORT}:8080"
+    #  # Or with host IP binding
+    #  - "${HOST}:${PORT}:8080"
+    network_mode: host
+    volumes:
+      - .:/app:Z # Mount source for hot reload
+      - cargo-cache:/usr/local/cargo/registry:Z
+    environment:
+      - RUST_LOG=debug
+      - ACTIX_ENV=development
+    profiles: ["dev"]
+    command: cargo watch -x run
+
+  actix-prod:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: production
+    #ports:
+    #  - "${PORT}:8080"
+    #  - "${HOST}:${PORT}:8080"
+    network_mode: host
+    environment:
+      - RUST_LOG=info
+      - ACTIX_ENV=production
+    profiles: ["prod"]
+    restart: unless-stopped
+
+volumes:
+  cargo-cache:
+
+networks:
+  default:
+    driver: bridge
