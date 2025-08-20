@@ -9,7 +9,6 @@ jobs:
   test:
     runs-on: ubuntu-latest
     name: Run Tests
-    needs: net-test
 
     steps:
       - name: Checkout code
@@ -46,7 +45,7 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     name: Deploy via SSH
-    needs: [net-test, test]
+    needs: test
 
     steps:
       - name: Checkout code
