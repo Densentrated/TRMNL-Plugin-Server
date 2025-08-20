@@ -51,34 +51,32 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Setup SSH key
+      - name: Install sshpass
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y sshpass
+
+      - name: Setup SSH
         run: |
           mkdir -p ~/.ssh
-          echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/id_rsa
-          chmod 600 ~/.ssh/id_rsa
           ssh-keyscan -H ${{ secrets.SERVER_ADDRESS }} >> ~/.ssh/known_hosts
 
       - name: Deploy to server
         env:
-          SERVER_USER: ${{ secrets.SERVER_USERNAME }}
-          SERVER_PASS: ${{ secrets.SERVER_PASSWORD }}
-          SERVER_ADDR: ${{ secrets.SERVER_ADDRESS }}
-          DEPLOY_DIR: ${{ secrets.DEPLOY_DIRECTORY }}
-          CONTAINER_NAME: ${{ secrets.CONTAINER_NAME || 'chans_trmnl_server' }}
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
         run: |
-          ssh -o StrictHostKeyChecking=no $SERVER_USER@$SERVER_ADDR << 'EOF'
+          sshpass -p "${{ secrets.SERVER_PASSWORD }}" ssh -o StrictHostKeyChecking=no ${{ secrets.SERVER_USERNAME }}@${{ secrets.SERVER_ADDRESS }} << 'EOF'
             set -e
 
             echo "🚀 Starting deployment..."
 
             # Navigate to deployment directory or create it
-            if [ ! -d "${{ env.DEPLOY_DIR }}" ]; then
-              echo "📁 Creating deployment directory: ${{ env.DEPLOY_DIR }}"
-              mkdir -p ${{ env.DEPLOY_DIR }}
+            if [ ! -d "${{ secrets.DEPLOY_DIRECTORY }}" ]; then
+              echo "📁 Creating deployment directory: ${{ secrets.DEPLOY_DIRECTORY }}"
+              mkdir -p ${{ secrets.DEPLOY_DIRECTORY }}
             fi
 
-            cd ${{ env.DEPLOY_DIR }}
+            cd ${{ secrets.DEPLOY_DIRECTORY }}
 
             # Clone or update repository
             if [ -d ".git" ]; then
@@ -94,11 +92,16 @@ jobs:
             echo "🛑 Stopping and removing existing containers..."
 
             # Kill existing containers with the same name/project
-            if podman ps -a --format "{{.Names}}" | grep -q "${{ env.CONTAINER_NAME }}"; then
-              echo "Found existing containers with name ${{ env.CONTAINER_NAME }}"
+            CONTAINER_NAME="${{ secrets.CONTAINER_NAME }}"
+            if [ -z "$CONTAINER_NAME" ]; then
+              CONTAINER_NAME="chans_trmnl_server"
+            fi
+
+            if podman ps -a --format "{{.Names}}" | grep -q "$CONTAINER_NAME"; then
+              echo "Found existing containers with name $CONTAINER_NAME"
               podman-compose down --remove-orphans || true
-              podman kill $(podman ps -q --filter "name=${{ env.CONTAINER_NAME }}") 2>/dev/null || true
-              podman rm -f $(podman ps -aq --filter "name=${{ env.CONTAINER_NAME }}") 2>/dev/null || true
+              podman kill $(podman ps -q --filter "name=$CONTAINER_NAME") 2>/dev/null || true
+              podman rm -f $(podman ps -aq --filter "name=$CONTAINER_NAME") 2>/dev/null || true
             fi
 
             # Clean up any orphaned containers from this project
@@ -119,11 +122,8 @@ jobs:
           EOF
 
       - name: Verify deployment
-        env:
-          SERVER_USER: ${{ secrets.SERVER_USERNAME }}
-          SERVER_ADDR: ${{ secrets.SERVER_ADDRESS }}
         run: |
-          ssh -o StrictHostKeyChecking=no $SERVER_USER@$SERVER_ADDR << 'EOF'
+          sshpass -p "${{ secrets.SERVER_PASSWORD }}" ssh -o StrictHostKeyChecking=no ${{ secrets.SERVER_USERNAME }}@${{ secrets.SERVER_ADDRESS }} << 'EOF'
             echo "🔍 Verifying deployment..."
 
             # Wait a moment for containers to fully start
@@ -139,8 +139,3 @@ jobs:
             fi
 
           EOF
-
-      - name: Cleanup SSH key
-        if: always()
-        run: |
-          rm -f ~/.ssh/id_rsa

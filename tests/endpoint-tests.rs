@@ -4,7 +4,6 @@ mod tests {
     fn test_always_passes() {
         // Simple test that always passes to verify test setup
         assert_eq!(2 + 2, 4);
-        assert!(true);
         println!("Test is working correctly!");
     }
 
