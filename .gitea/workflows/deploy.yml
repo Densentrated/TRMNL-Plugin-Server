@@ -6,6 +6,36 @@ on:
   workflow_dispatch:
 
 jobs:
+  net-test:
+    name: Network debug from job container
+    runs-on: docker
+    steps:
+      - name: Debug networking to Gitea
+        shell: bash
+        run: |
+          echo "Hostname: $(hostname)"
+          command -v getent || true
+          command -v curl || true
+          command -v wget || true
+          getent hosts gitea || echo "no getent"
+
+          # Try with curl if available, otherwise wget
+          if command -v curl >/dev/null 2>&1; then
+            curl -sSI http://gitea:3000/ || echo "curl probe failed"
+            curl -sv http://gitea:3000/ 2>&1 | head -n 15 || true
+          elif command -v wget >/dev/null 2>&1; then
+            wget -S -O- http://gitea:3000/ 2>&1 | head -n 15 || echo "wget probe failed"
+          else
+            echo "Neither curl nor wget available; attempting to install curl (if Alpine/Debian)"
+            (apk add --no-cache curl 2>/dev/null || apt-get update && apt-get install -y curl 2>/dev/null) || true
+              if command -v curl >/dev/null 2>&1; then
+                curl -sSI http://gitea:3000/ || echo "curl probe failed"
+                curl -sv http://gitea:3000/ 2>&1 | head -n 15 || true
+              else
+                echo "No HTTP client available to probe http://gitea:3000/"
+              fi
+            fi
+
   test:
     runs-on: ubuntu-latest
     name: Run Tests
