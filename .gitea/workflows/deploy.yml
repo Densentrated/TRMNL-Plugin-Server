@@ -72,13 +72,21 @@ jobs:
       - name: Copy files to server
         run: |
           echo "📤 Copying files to server..."
-          rsync -avz --delete \
-            --exclude '.git' \
-            --exclude 'target' \
-            --exclude '.gitignore' \
-            --exclude 'README.md' \
-            -e "ssh -o StrictHostKeyChecking=no" \
-            ./ ${{ secrets.SERVER_USERNAME }}@${{ secrets.SERVER_ADDRESS }}:${{ secrets.DEPLOY_DIRECTORY }}/
+          # Create a temporary directory with only the files we want to copy
+          mkdir -p /tmp/deploy
+          cp -r . /tmp/deploy/
+          cd /tmp/deploy
+          # Remove files we don't want to copy
+          rm -rf .git target .gitignore README.md 2>/dev/null || true
+
+          # Try scp first, fallback to tar+ssh if scp not available
+          if command -v scp >/dev/null 2>&1; then
+            echo "Using scp for file transfer..."
+            scp -o StrictHostKeyChecking=no -r ./* ${{ secrets.SERVER_USERNAME }}@${{ secrets.SERVER_ADDRESS }}:${{ secrets.DEPLOY_DIRECTORY }}/
+          else
+            echo "scp not available, using tar+ssh for file transfer..."
+            tar czf - . | ssh -o StrictHostKeyChecking=no ${{ secrets.SERVER_USERNAME }}@${{ secrets.SERVER_ADDRESS }} "cd ${{ secrets.DEPLOY_DIRECTORY }} && tar xzf -"
+          fi
 
       - name: Deploy to server
         run: |
