@@ -119,7 +119,7 @@ jobs:
             echo "🏗️ Building and starting new containers..."
 
             # Start new containers in production mode
-            podman-compose --profile prod up -d --build
+            podman-compose --profile prod up -d
 
             echo "✅ Deployment completed successfully!"
 
