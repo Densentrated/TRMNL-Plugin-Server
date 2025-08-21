@@ -99,55 +99,17 @@ jobs:
 
             echo "🛑 Stopping and removing existing containers..."
 
-            # Kill existing containers with the same name/project
-            CONTAINER_NAME="${{ secrets.CONTAINER_NAME }}"
-            if [ -z "$CONTAINER_NAME" ]; then
-              CONTAINER_NAME="chans_trmnl_server"
+            # Determine which podman-compose command to use
+            if command -v podman-compose >/dev/null 2>&1; then
+              COMPOSE_CMD="podman-compose"
+            else
+              COMPOSE_CMD="pipx podman-compose"
             fi
 
-            # Function to check and get podman-compose command
-            get_podman_compose_cmd() {
-              if command -v podman-compose >/dev/null 2>&1; then
-                echo "podman-compose"
-              elif command -v pipx >/dev/null 2>&1; then
-                if pipx list | grep -q podman-compose; then
-                  echo "pipx run podman-compose"
-                else
-                  echo "Installing podman-compose via pipx..." >&2
-                  pipx install podman-compose >&2
-                  pipx ensurepath >&2
-                  echo "pipx run podman-compose"
-                fi
-              else
-                echo "Error: Neither podman-compose nor pipx found. Please install one of them." >&2
-                exit 1
-              fi
-            }
-
-            PODMAN_COMPOSE_CMD=$(get_podman_compose_cmd)
-            echo "Using podman-compose command: $PODMAN_COMPOSE_CMD"
-
-            if podman ps -a --format "{{.Names}}" | grep -q "$CONTAINER_NAME"; then
-              echo "Found existing containers with name $CONTAINER_NAME"
-              $PODMAN_COMPOSE_CMD -f compose.prod.yaml down --remove-orphans || true
-              podman kill $(podman ps -q --filter "name=$CONTAINER_NAME") 2>/dev/null || true
-              podman rm -f $(podman ps -aq --filter "name=$CONTAINER_NAME") 2>/dev/null || true
-            fi
-
-            # Clean up any orphaned containers from this project
-            podman container prune -f || true
-            podman image prune -f || true
-
-            echo "🏗️ Building and starting new containers..."
-
-            # Start new containers in production mode using the production compose file
-            $PODMAN_COMPOSE_CMD -f compose.prod.yaml up -d --build
+            echo "🏗️ Building and starting containers..."
+            $COMPOSE_CMD --profile prod up -d --build
 
             echo "✅ Deployment completed successfully!"
-
-            # Show running containers for verification
-            echo "📋 Currently running containers:"
-            podman ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
 
           EOF
 
