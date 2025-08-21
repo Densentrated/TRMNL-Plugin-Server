@@ -113,12 +113,13 @@ jobs:
                 if pipx list | grep -q podman-compose; then
                   echo "pipx run podman-compose"
                 else
-                  echo "Installing podman-compose via pipx..."
-                  pipx install podman-compose
+                  echo "Installing podman-compose via pipx..." >&2
+                  pipx install podman-compose >&2
+                  pipx ensurepath >&2
                   echo "pipx run podman-compose"
                 fi
               else
-                echo "Error: Neither podman-compose nor pipx found. Please install one of them."
+                echo "Error: Neither podman-compose nor pipx found. Please install one of them." >&2
                 exit 1
               fi
             }
