@@ -59,33 +59,35 @@ jobs:
           chmod 600 ~/.ssh/id_rsa
           ssh-keyscan -H ${{ secrets.SERVER_ADDRESS }} >> ~/.ssh/known_hosts
 
+      - name: Prepare deployment directory on server
+        run: |
+          ssh -o StrictHostKeyChecking=no ${{ secrets.SERVER_USERNAME }}@${{ secrets.SERVER_ADDRESS }} << 'EOF'
+            echo "📁 Preparing deployment directory..."
+            if [ ! -d "${{ secrets.DEPLOY_DIRECTORY }}" ]; then
+              echo "Creating deployment directory: ${{ secrets.DEPLOY_DIRECTORY }}"
+              mkdir -p ${{ secrets.DEPLOY_DIRECTORY }}
+            fi
+          EOF
+
+      - name: Copy files to server
+        run: |
+          echo "📤 Copying files to server..."
+          rsync -avz --delete \
+            --exclude '.git' \
+            --exclude 'target' \
+            --exclude '.gitignore' \
+            --exclude 'README.md' \
+            -e "ssh -o StrictHostKeyChecking=no" \
+            ./ ${{ secrets.SERVER_USERNAME }}@${{ secrets.SERVER_ADDRESS }}:${{ secrets.DEPLOY_DIRECTORY }}/
+
       - name: Deploy to server
-        env:
-          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
         run: |
           ssh -o StrictHostKeyChecking=no ${{ secrets.SERVER_USERNAME }}@${{ secrets.SERVER_ADDRESS }} << 'EOF'
             set -e
 
             echo "🚀 Starting deployment..."
 
-            # Navigate to deployment directory or create it
-            if [ ! -d "${{ secrets.DEPLOY_DIRECTORY }}" ]; then
-              echo "📁 Creating deployment directory: ${{ secrets.DEPLOY_DIRECTORY }}"
-              mkdir -p ${{ secrets.DEPLOY_DIRECTORY }}
-            fi
-
             cd ${{ secrets.DEPLOY_DIRECTORY }}
-
-            # Clone or update repository
-            if [ -d ".git" ]; then
-              echo "📥 Updating existing repository..."
-              git fetch origin
-              git reset --hard origin/main || git reset --hard origin/master
-              git clean -fd
-            else
-              echo "📥 Cloning repository..."
-              git clone ${{ env.REPO_URL }} .
-            fi
 
             echo "🛑 Stopping and removing existing containers..."
 
