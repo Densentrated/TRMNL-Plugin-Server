@@ -13,6 +13,7 @@ services:
       - .:/app:Z # Mount source for hot reload
       - cargo-cache:/usr/local/cargo/registry:Z
     environment:
+      - PORT=10802
       - RUST_LOG=debug
       - ACTIX_ENV=development
     profiles: ["dev"]
@@ -28,6 +29,7 @@ services:
     #  - "${HOST}:${PORT}:8080"
     network_mode: host
     environment:
+      - PORT=10802
       - RUST_LOG=info
       - ACTIX_ENV=production
     profiles: ["prod"]
