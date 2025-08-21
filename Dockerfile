@@ -1,5 +1,5 @@
 # Build dependencies stage
-FROM rust:1.88.0-alpine AS chef
+FROM docker.io/rust:1.88.0-alpine AS chef
 RUN apk add --no-cache musl-dev pkgconfig openssl-dev
 RUN cargo install cargo-chef
 WORKDIR /app
@@ -29,7 +29,7 @@ EXPOSE 8080
 CMD ["/app/target/release/chans_trmnl_server"]
 
 # Production runtime
-FROM alpine:3.18 AS runtime
+FROM docker.io/alpine:3.18 AS runtime
 RUN apk add --no-cache ca-certificates
 RUN addgroup -g 1001 -S appuser && \
     adduser -S -u 1001 -G appuser appuser
