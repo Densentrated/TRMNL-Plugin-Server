@@ -105,9 +105,30 @@ jobs:
               CONTAINER_NAME="chans_trmnl_server"
             fi
 
+            # Function to check and get podman-compose command
+            get_podman_compose_cmd() {
+              if command -v podman-compose >/dev/null 2>&1; then
+                echo "podman-compose"
+              elif command -v pipx >/dev/null 2>&1; then
+                if pipx list | grep -q podman-compose; then
+                  echo "pipx run podman-compose"
+                else
+                  echo "Installing podman-compose via pipx..."
+                  pipx install podman-compose
+                  echo "pipx run podman-compose"
+                fi
+              else
+                echo "Error: Neither podman-compose nor pipx found. Please install one of them."
+                exit 1
+              fi
+            }
+
+            PODMAN_COMPOSE_CMD=$(get_podman_compose_cmd)
+            echo "Using podman-compose command: $PODMAN_COMPOSE_CMD"
+
             if podman ps -a --format "{{.Names}}" | grep -q "$CONTAINER_NAME"; then
               echo "Found existing containers with name $CONTAINER_NAME"
-              podman-compose down --remove-orphans || true
+              $PODMAN_COMPOSE_CMD -f compose.prod.yaml down --remove-orphans || true
               podman kill $(podman ps -q --filter "name=$CONTAINER_NAME") 2>/dev/null || true
               podman rm -f $(podman ps -aq --filter "name=$CONTAINER_NAME") 2>/dev/null || true
             fi
@@ -118,8 +139,8 @@ jobs:
 
             echo "🏗️ Building and starting new containers..."
 
-            # Start new containers in production mode
-            podman-compose --profile prod up -d
+            # Start new containers in production mode using the production compose file
+            $PODMAN_COMPOSE_CMD -f compose.prod.yaml up -d --build
 
             echo "✅ Deployment completed successfully!"
 
