@@ -1,5 +1,8 @@
+name: chans_trmnl_server
+
 services:
   actix-dev:
+    container_name: chans_trmnl_server_dev
     build:
       context: .
       dockerfile: Dockerfile
@@ -20,6 +23,7 @@ services:
     command: cargo watch -x run
 
   actix-prod:
+    container_name: chans_trmnl_server
     build:
       context: .
       dockerfile: Dockerfile
