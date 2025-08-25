@@ -3,6 +3,14 @@ name = "chans_trmnl_server"
 version = "0.1.0"
 edition = "2024"
 
+[lib]
+name = "chans_trmnl_server"
+path = "src/lib.rs"
+
+[[bin]]
+name = "chans_trmnl_server"
+path = "src/main.rs"
+
 [dependencies]
 actix-web = "4.4"
 actix-web-prom = "0.10.0"
@@ -15,3 +23,9 @@ lazy_static = "1.4"
 chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = "0.8"
 anyhow = "1.0"
+
+[dev-dependencies]
+actix-web = "4.4"
+actix-rt = "2.9"
+bytes = "1.5"
+tokio-test = "0.4"
