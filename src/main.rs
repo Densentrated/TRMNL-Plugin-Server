@@ -1,4 +1,5 @@
-use actix_web::{App, HttpServer, web};
+use actix_web::{App, HttpResponse, HttpServer, web};
+use actix_web_prom::PrometheusMetricsBuilder;
 use dotenv::dotenv;
 use std::env;
 use std::sync::Arc;
@@ -11,6 +12,11 @@ mod util;
 
 use routes::viet_lang_learn::viet_learn_lang_handler;
 use tasks::poller::run_poller;
+
+// Health check endpoint
+async fn health() -> HttpResponse {
+    HttpResponse::Ok().body("Server is healthy")
+}
 
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
@@ -31,10 +37,18 @@ async fn main() -> std::io::Result<()> {
         run_poller(cache_for_poller, shutdown_rx, Duration::from_secs(15)).await;
     });
 
+    //expose prometheus metrics endpoint
+    let prometheus = PrometheusMetricsBuilder::new("actix_api")
+        .endpoint("/metrics") // This will expose metrics at /metrics endpoint
+        .build()
+        .expect("Failed to create Prometheus metrics");
+
     // run the server
     println!("Starting Actix Web Server on http://{}", bind_address);
     let server_result = HttpServer::new(move || {
         App::new()
+            .wrap(prometheus.clone()) // Add metrics middleware
+            .service(web::resource("/health").to(health))
             .app_data(web::Data::new(cache_for_server.clone()))
             .route("/viet-learn-lang", web::get().to(viet_learn_lang_handler))
     })
