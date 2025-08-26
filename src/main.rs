@@ -60,9 +60,9 @@ async fn main() -> std::io::Result<()> {
     let cache_for_server = cache.clone();
     let cache_for_poller = cache.clone();
 
-    println!("⏰ Starting background poller...");
+    println!("⏰ Starting background poller (updates every 5 minutes)...");
     let poller_handle = tokio::spawn(async move {
-        run_poller(cache_for_poller, shutdown_rx, Duration::from_secs(15)).await;
+        run_poller(cache_for_poller, shutdown_rx, Duration::from_secs(300)).await;
     });
 
     // Setup Prometheus metrics

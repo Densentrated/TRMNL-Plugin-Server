@@ -4,7 +4,7 @@ A robust Actix Web server providing Vietnamese language learning content with au
 
 ## 🚀 Features
 
-- **Daily Vietnamese Learning**: Automatically rotates through Vietnamese words and sentences based on the current day
+- **Daily Vietnamese Learning**: Automatically rotates through Vietnamese words and sentences based on the current day (refreshed every 5 minutes)
 - **High Performance**: Built with Actix Web framework for high-performance HTTP server
 - **Containerized**: Full Docker/Podman support with optimized multi-stage builds
 - **Metrics**: Prometheus metrics endpoint for monitoring
@@ -249,11 +249,11 @@ cargo fmt
 cargo clippy
 ```
 
-## 📊 How It Works
+### How It Works
 
 1. **Startup**: Server validates CSV data file and initializes cache
-2. **Background Poller**: Updates cache every 15 seconds with current day's word
-3. **Daily Rotation**: Word selection based on `current_day % total_rows`
+2. **Background Poller**: Updates cache every 5 minutes to refresh current day's word
+3. **Daily Rotation**: Word selection based on `current_day % total_rows` (changes once per day)
 4. **Error Handling**: Falls back to default content if CSV issues occur
 5. **Graceful Shutdown**: Properly terminates background tasks
 
