@@ -77,10 +77,10 @@ async fn main() -> std::io::Result<()> {
         }
         Err(err) => {
             eprintln!("❌ Failed to create Prometheus metrics: {}", err);
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::Other,
-                format!("Prometheus setup failed: {}", err),
-            ));
+            return Err(std::io::Error::other(format!(
+                "Prometheus setup failed: {}",
+                err
+            )));
         }
     };
 
