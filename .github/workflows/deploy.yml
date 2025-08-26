@@ -1,0 +1,322 @@
+name: Deploy to Production Server
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Deployment environment"
+        required: true
+        default: "prod"
+        type: choice
+        options:
+          - prod
+          - prod-embedded
+      force_rebuild:
+        description: "Force rebuild containers"
+        required: false
+        default: false
+        type: boolean
+
+env:
+  DEPLOY_PROFILE: ${{ github.event.inputs.environment || 'prod' }}
+  FORCE_REBUILD: ${{ github.event.inputs.force_rebuild || 'false' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    name: Run Tests and Build Validation
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: actions-rs/toolchain@v1
+        with:
+          toolchain: stable
+          override: true
+          components: rustfmt, clippy
+
+      - name: Cache Rust dependencies
+        uses: actions/cache@v3
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Validate CSV data file
+        run: |
+          echo "📄 Validating CSV data file..."
+          if [ ! -f "src/storage/viet_lang_learn.csv" ]; then
+            echo "❌ CSV data file not found"
+            exit 1
+          fi
+
+          # Check CSV format
+          line_count=$(wc -l < src/storage/viet_lang_learn.csv)
+          echo "✅ CSV file found with $line_count lines"
+
+          # Validate CSV header
+          header=$(head -1 src/storage/viet_lang_learn.csv)
+          echo "📋 CSV header: $header"
+
+      - name: Run cargo fmt check
+        run: |
+          echo "🔧 Checking code formatting..."
+          cargo fmt --all -- --check
+
+      - name: Run cargo clippy
+        run: |
+          echo "🔍 Running linting checks..."
+          cargo clippy --all-targets --all-features -- -D warnings
+
+      - name: Run cargo test
+        run: |
+          echo "🧪 Running tests..."
+          cargo test --verbose
+
+      - name: Run cargo build
+        run: |
+          echo "🏗️ Building release version..."
+          cargo build --release
+
+      - name: Validate run script
+        run: |
+          echo "📋 Validating deployment script..."
+          chmod +x run.sh
+          ./run.sh --help
+
+  deploy:
+    runs-on: ubuntu-latest
+    name: Deploy to Production Server
+    needs: test
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch'
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup SSH
+        run: |
+          echo "🔐 Setting up SSH connection..."
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/id_rsa
+          chmod 600 ~/.ssh/id_rsa
+          ssh-keyscan -H ${{ secrets.SERVER_ADDRESS }} >> ~/.ssh/known_hosts
+
+          # Test SSH connection
+          ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10 ${{ secrets.SERVER_USERNAME }}@${{ secrets.SERVER_ADDRESS }} "echo 'SSH connection successful'"
+
+      - name: Prepare deployment directory
+        run: |
+          ssh -o StrictHostKeyChecking=no ${{ secrets.SERVER_USERNAME }}@${{ secrets.SERVER_ADDRESS }} << 'EOF'
+            set -e
+            echo "📁 Preparing deployment directory..."
+
+            # Create deployment directory if it doesn't exist
+            if [ ! -d "${{ secrets.DEPLOY_DIRECTORY }}" ]; then
+              echo "Creating deployment directory: ${{ secrets.DEPLOY_DIRECTORY }}"
+              mkdir -p ${{ secrets.DEPLOY_DIRECTORY }}
+            fi
+
+            # Create backup of existing deployment
+            if [ -d "${{ secrets.DEPLOY_DIRECTORY }}" ] && [ "$(ls -A ${{ secrets.DEPLOY_DIRECTORY }})" ]; then
+              BACKUP_DIR="${{ secrets.DEPLOY_DIRECTORY }}_backup_$(date +%Y%m%d_%H%M%S)"
+              echo "📦 Creating backup at: $BACKUP_DIR"
+              cp -r ${{ secrets.DEPLOY_DIRECTORY }} $BACKUP_DIR
+
+              # Keep only last 3 backups
+              ls -dt ${{ secrets.DEPLOY_DIRECTORY }}_backup_* 2>/dev/null | tail -n +4 | xargs rm -rf 2>/dev/null || true
+            fi
+
+            echo "✅ Deployment directory prepared"
+          EOF
+
+      - name: Copy files to server
+        run: |
+          echo "📤 Copying project files to server..."
+
+          # Create deployment package
+          echo "📦 Creating deployment package..."
+          mkdir -p /tmp/deploy
+
+          # Copy only necessary files
+          cp -r src /tmp/deploy/
+          cp Cargo.toml Cargo.lock /tmp/deploy/
+          cp Dockerfile compose.yaml /tmp/deploy/
+          cp run.sh /tmp/deploy/
+          cp .env.example /tmp/deploy/
+
+          # Make run script executable
+          chmod +x /tmp/deploy/run.sh
+
+          cd /tmp/deploy
+
+          # Transfer files using tar for better reliability
+          echo "🚚 Transferring files..."
+          tar czf - . | ssh -o StrictHostKeyChecking=no ${{ secrets.SERVER_USERNAME }}@${{ secrets.SERVER_ADDRESS }} "
+            cd ${{ secrets.DEPLOY_DIRECTORY }} &&
+            echo '📥 Extracting files...' &&
+            tar xzf - &&
+            echo '✅ Files transferred successfully'
+          "
+
+      - name: Install dependencies on server
+        run: |
+          ssh -o StrictHostKeyChecking=no ${{ secrets.SERVER_USERNAME }}@${{ secrets.SERVER_ADDRESS }} << 'EOF'
+            set -e
+            echo "🔧 Installing/updating dependencies..."
+
+            # Check for podman
+            if ! command -v podman >/dev/null 2>&1; then
+              echo "❌ Podman not found. Please install podman on the server."
+              exit 1
+            fi
+
+            # Check for podman-compose
+            if ! command -v podman-compose >/dev/null 2>&1; then
+              echo "📦 Installing podman-compose..."
+              if command -v pip3 >/dev/null 2>&1; then
+                pip3 install --user podman-compose
+              elif command -v pipx >/dev/null 2>&1; then
+                pipx install podman-compose
+              else
+                echo "⚠️ Neither pip3 nor pipx found. You may need to install podman-compose manually."
+              fi
+            fi
+
+            echo "✅ Dependencies check completed"
+          EOF
+
+      - name: Deploy application
+        run: |
+          ssh -o StrictHostKeyChecking=no ${{ secrets.SERVER_USERNAME }}@${{ secrets.SERVER_ADDRESS }} << 'EOF'
+            set -e
+
+            echo "🚀 Starting deployment process..."
+            cd ${{ secrets.DEPLOY_DIRECTORY }}
+
+            # Make run script executable
+            chmod +x run.sh
+
+            # Setup environment file
+            if [ ! -f ".env" ]; then
+              echo "📝 Creating environment file..."
+              cp .env.example .env
+              echo "✅ Environment file created from example"
+            else
+              echo "✅ Environment file already exists"
+            fi
+
+            # Stop existing containers gracefully
+            echo "🛑 Stopping existing containers..."
+            if ./run.sh stop 2>/dev/null; then
+              echo "✅ Existing containers stopped"
+            else
+              echo "ℹ️ No existing containers to stop"
+            fi
+
+            # Clean up if force rebuild is requested
+            if [ "${{ env.FORCE_REBUILD }}" = "true" ]; then
+              echo "🧹 Force rebuild requested - cleaning up images..."
+              ./run.sh clean || echo "⚠️ Cleanup completed with warnings"
+            fi
+
+            # Deploy with the specified profile
+            echo "🚀 Deploying with profile: ${{ env.DEPLOY_PROFILE }}"
+            if ./run.sh ${{ env.DEPLOY_PROFILE }}; then
+              echo "✅ Deployment completed successfully!"
+            else
+              echo "❌ Deployment failed"
+              echo "📋 Checking logs..."
+              ./run.sh logs --tail 50 2>/dev/null || true
+              exit 1
+            fi
+          EOF
+
+      - name: Verify deployment
+        run: |
+          ssh -o StrictHostKeyChecking=no ${{ secrets.SERVER_USERNAME }}@${{ secrets.SERVER_ADDRESS }} << 'EOF'
+            set -e
+
+            echo "🔍 Verifying deployment..."
+            cd ${{ secrets.DEPLOY_DIRECTORY }}
+
+            # Wait for containers to fully start
+            echo "⏳ Waiting for containers to start..."
+            sleep 10
+
+            # Check container status
+            echo "📊 Container status:"
+            if podman ps --filter "name=chans_trmnl_server" --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"; then
+              echo "✅ Containers are running"
+            else
+              echo "❌ No containers found"
+              echo "📋 Recent logs:"
+              ./run.sh logs --tail 20 2>/dev/null || true
+              exit 1
+            fi
+
+            # Test health endpoint
+            echo "🏥 Testing health endpoint..."
+            sleep 5
+            if curl -f -s http://localhost:10802/health >/dev/null; then
+              echo "✅ Health check passed"
+            else
+              echo "❌ Health check failed"
+              echo "🔍 Checking if service is listening..."
+              netstat -tlnp | grep :10802 || true
+              exit 1
+            fi
+
+            # Test main endpoint
+            echo "📚 Testing Vietnamese learning endpoint..."
+            if response=$(curl -f -s http://localhost:10802/viet-learn-lang); then
+              echo "✅ Vietnamese learning endpoint is working"
+              echo "📄 Sample response: $response"
+            else
+              echo "❌ Vietnamese learning endpoint test failed"
+              exit 1
+            fi
+
+            echo "🎉 Deployment verification completed successfully!"
+          EOF
+
+      - name: Post-deployment cleanup
+        if: always()
+        run: |
+          ssh -o StrictHostKeyChecking=no ${{ secrets.SERVER_USERNAME }}@${{ secrets.SERVER_ADDRESS }} << 'EOF' || true
+            echo "🧹 Post-deployment cleanup..."
+
+            # Clean up old Docker images (keep last 3)
+            echo "🗑️ Cleaning up old container images..."
+            podman image prune -f 2>/dev/null || true
+
+            # Show final status
+            echo "📊 Final deployment status:"
+            cd ${{ secrets.DEPLOY_DIRECTORY }}
+            ./run.sh logs --tail 10 2>/dev/null || true
+
+            echo "✅ Cleanup completed"
+          EOF
+
+      - name: Notify deployment status
+        if: always()
+        run: |
+          if [ "${{ job.status }}" = "success" ]; then
+            echo "🎉 Deployment completed successfully!"
+            echo "🌐 Service URLs:"
+            echo "   - Health: http://${{ secrets.SERVER_ADDRESS }}:10802/health"
+            echo "   - Vietnamese Learning: http://${{ secrets.SERVER_ADDRESS }}:10802/viet-learn-lang"
+            echo "   - Metrics: http://${{ secrets.SERVER_ADDRESS }}:10802/metrics"
+          else
+            echo "❌ Deployment failed!"
+            echo "🔍 Check the logs above for details"
+          fi

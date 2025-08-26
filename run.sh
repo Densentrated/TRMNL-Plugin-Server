@@ -126,8 +126,28 @@ start_containers() {
 
 # Function to show logs
 show_logs() {
-    print_info "Showing container logs (Ctrl+C to exit)"
-    $PODMAN_CMD logs -f
+    local tail_lines=""
+    local follow_flag="-f"
+
+    # Check for tail argument in global args
+    if [[ "$*" == *"--tail"* ]]; then
+        # Extract tail number
+        for arg in "$@"; do
+            if [[ "$arg" =~ ^[0-9]+$ ]]; then
+                tail_lines="--tail $arg"
+                follow_flag=""
+                break
+            fi
+        done
+    fi
+
+    if [ -n "$tail_lines" ]; then
+        print_info "Showing last $arg lines of container logs"
+        $PODMAN_CMD logs $tail_lines
+    else
+        print_info "Showing container logs (Ctrl+C to exit)"
+        $PODMAN_CMD logs $follow_flag
+    fi
 }
 
 # Function to stop containers
@@ -167,7 +187,7 @@ while [[ $# -gt 0 ]]; do
             ;;
         logs)
             check_podman_compose
-            show_logs
+            show_logs "$@"
             exit 0
             ;;
         clean)

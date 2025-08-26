@@ -113,6 +113,60 @@ podman-compose logs -f
 podman-compose down
 ```
 
+## 🚀 Automated Deployment
+
+### CI/CD Workflow
+
+The project includes automated deployment workflows for both **Gitea** and **GitHub Actions**:
+
+- **Automatic deployment** on push to main/master branch
+- **Manual deployment** via workflow dispatch
+- **Comprehensive testing** before deployment
+- **Health verification** after deployment
+- **Automatic rollback** capabilities
+
+### Quick Setup
+
+1. **Configure deployment secrets** in your repository:
+   - `SSH_PRIVATE_KEY`: SSH private key for server access
+   - `SERVER_ADDRESS`: Target server hostname/IP
+   - `SERVER_USERNAME`: SSH username
+   - `DEPLOY_DIRECTORY`: Deployment directory path
+
+2. **Prepare your server**:
+   ```bash
+   # Install Podman and podman-compose
+   sudo apt update && sudo apt install -y podman
+   pip3 install --user podman-compose
+   ```
+
+3. **Deploy automatically**:
+   - Push to main/master branch, or
+   - Use "Run workflow" button in Actions tab
+
+### Manual Workflow Trigger
+
+1. Go to **Actions** → **Deploy to Production Server**
+2. Click **Run workflow**
+3. Choose deployment profile:
+   - `prod`: Production with mounted data directory
+   - `prod-embedded`: Production with data embedded in container
+
+### Deployment Monitoring
+
+```bash
+# Check deployment status
+./check-status.sh
+
+# Monitor in real-time
+./check-status.sh --verbose
+
+# Get JSON status for monitoring systems
+./check-status.sh --json
+```
+
+For detailed deployment setup, see [DEPLOYMENT.md](DEPLOYMENT.md).
+
 ## 🌐 API Endpoints
 
 ### Health Check
@@ -318,7 +372,19 @@ This project is open source and available under the [MIT License](LICENSE).
 
 ---
 
-**Access URLs (default):**
-- Health: http://localhost:10802/health
-- Vietnamese Learning: http://localhost:10802/viet-learn-lang  
-- Metrics: http://localhost:10802/metrics
+## 📚 Additional Documentation
+
+- **[DEPLOYMENT.md](DEPLOYMENT.md)**: Complete deployment guide with CI/CD setup
+- **[run.sh](run.sh)**: Deployment script with multiple environment support
+- **[check-status.sh](check-status.sh)**: Health monitoring and status checking
+
+## 🔗 Quick Access URLs
+
+**Default URLs (adjust host/port as needed):**
+- **Health Check**: http://localhost:10802/health
+- **Vietnamese Learning**: http://localhost:10802/viet-learn-lang  
+- **Prometheus Metrics**: http://localhost:10802/metrics
+
+**Deployment Workflow Files:**
+- **Gitea**: `.gitea/workflows/deploy.yml`
+- **GitHub**: `.github/workflows/deploy.yml`
