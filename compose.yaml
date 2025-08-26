@@ -7,16 +7,14 @@ services:
       context: .
       dockerfile: Dockerfile
       target: development
-    #ports:
-    #  - "${PORT}:8080"
-    #  # Or with host IP binding
-    #  - "${HOST}:${PORT}:8080"
     network_mode: host
     volumes:
       - .:/app:Z # Mount source for hot reload
+      - ./src/storage:/app/data:Z # Mount CSV data directory
       - cargo-cache:/usr/local/cargo/registry:Z
     environment:
       - PORT=10802
+      - DATA_DIR=/app/data
       - RUST_LOG=debug
       - ACTIX_ENV=development
     profiles: ["dev"]
@@ -27,16 +25,32 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-      target: production
-    #ports:
-    #  - "${PORT}:8080"
-    #  - "${HOST}:${PORT}:8080"
+      target: runtime
     network_mode: host
+    volumes:
+      - ./src/storage:/app/data:ro,Z # Mount CSV data directory as read-only
     environment:
       - PORT=10802
+      - DATA_DIR=/app/data
       - RUST_LOG=info
       - ACTIX_ENV=production
     profiles: ["prod"]
+    restart: unless-stopped
+
+  # Alternative production service that copies data into image
+  actix-prod-embedded:
+    container_name: chans_trmnl_server_embedded
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+    network_mode: host
+    environment:
+      - PORT=10802
+      - DATA_DIR=/app/data
+      - RUST_LOG=info
+      - ACTIX_ENV=production
+    profiles: ["prod-embedded"]
     restart: unless-stopped
 
 volumes:
