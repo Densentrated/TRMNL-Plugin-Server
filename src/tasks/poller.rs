@@ -48,6 +48,9 @@ pub async fn run_poller(cache: Cache, mut shutdown_rx: watch::Receiver<bool>, in
     let mut ticker = time::interval(interval);
     println!("[poller] Starting poller with interval: {:?}", interval);
 
+    // Mark the initial value as seen to avoid immediate triggering
+    shutdown_rx.borrow_and_update();
+
     // Perform initial update
     if let Err(err) = update_once(&cache).await {
         eprintln!("[poller] initial update failed: {err:#}");
