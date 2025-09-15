@@ -2,6 +2,8 @@
 
 A robust Actix Web server providing Vietnamese language learning content with automatic daily word rotation, containerized deployment, and Prometheus metrics.
 
+# NOTE: README IS OUT OF DATE
+
 ## 🚀 Features
 
 - **Daily Vietnamese Learning**: Automatically rotates through Vietnamese words and sentences based on the current day (refreshed every 5 minutes)
@@ -382,7 +384,7 @@ This project is open source and available under the [MIT License](LICENSE).
 
 **Default URLs (adjust host/port as needed):**
 - **Health Check**: http://localhost:10802/health
-- **Vietnamese Learning**: http://localhost:10802/viet-learn-lang  
+- **Vietnamese Learning**: http://localhost:10802/viet-learn-lang
 - **Prometheus Metrics**: http://localhost:10802/metrics
 
 **Deployment Workflow Files:**
