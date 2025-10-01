@@ -95,7 +95,7 @@ setup_env() {
 build_containers() {
     local profile=$1
     print_info "Building containers for profile: $profile"
-    $PODMAN_CMD --profile $profile build
+    $PODMAN_CMD --podman-run-args="--cgroup-parent=''" --profile $profile build
     print_success "Build completed"
 }
 
@@ -105,11 +105,11 @@ start_containers() {
     print_info "Starting containers with profile: $profile"
     validate_data_dir
     setup_env
-    $PODMAN_CMD --profile $profile up -d
+    $PODMAN_CMD --podman-run-args="--cgroup-parent=''" --profile $profile up -d
     print_success "Containers started"
 
     # Show container status
-    $PODMAN_CMD ps
+    $PODMAN_CMD --podman-run-args="--cgroup-parent=''" ps
 
     # Show access information
     echo ""
@@ -143,24 +143,24 @@ show_logs() {
 
     if [ -n "$tail_lines" ]; then
         print_info "Showing last $arg lines of container logs"
-        $PODMAN_CMD logs $tail_lines
+        $PODMAN_CMD --podman-run-args="--cgroup-parent=''" logs $tail_lines
     else
         print_info "Showing container logs (Ctrl+C to exit)"
-        $PODMAN_CMD logs $follow_flag
+        $PODMAN_CMD --podman-run-args="--cgroup-parent=''" logs $follow_flag
     fi
 }
 
 # Function to stop containers
 stop_containers() {
     print_info "Stopping containers"
-    $PODMAN_CMD down
+    $PODMAN_CMD --podman-run-args="--cgroup-parent=''" down
     print_success "Containers stopped"
 }
 
 # Function to clean up
 clean_containers() {
     print_info "Cleaning up containers and images"
-    $PODMAN_CMD down --rmi all --volumes
+    $PODMAN_CMD --podman-run-args="--cgroup-parent=''" down --rmi all --volumes
     print_success "Cleanup completed"
 }
 
