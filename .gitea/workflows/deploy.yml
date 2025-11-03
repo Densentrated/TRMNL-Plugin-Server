@@ -12,7 +12,8 @@ on:
         type: choice
         options:
           - prod
-          - prod-embedded
+          - dev
+          - both
       force_rebuild:
         description: "Force rebuild containers"
         required: false
@@ -32,65 +33,65 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Setup Rust
-        uses: actions-rs/toolchain@v1
+      - name: Setup Go
+        uses: actions/setup-go@v4
         with:
-          toolchain: stable
-          override: true
-          components: rustfmt, clippy
+          go-version: '1.23'
 
-      - name: Cache Rust dependencies
+      - name: Cache Go dependencies
         uses: actions/cache@v3
         with:
           path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-
+            ${{ runner.os }}-go-
 
-      - name: Validate CSV data file
+      - name: Download dependencies
         run: |
-          echo "📄 Validating CSV data file..."
-          if [ ! -f "src/storage/viet_lang_learn.csv" ]; then
-            echo "❌ CSV data file not found"
-            exit 1
-          fi
+          echo "📦 Downloading Go dependencies..."
+          go mod download
+          go mod verify
 
-          # Check CSV format
-          line_count=$(wc -l < src/storage/viet_lang_learn.csv)
-          echo "✅ CSV file found with $line_count lines"
-
-          # Validate CSV header
-          header=$(head -1 src/storage/viet_lang_learn.csv)
-          echo "📋 CSV header: $header"
-
-      - name: Run cargo fmt check
+      - name: Run go fmt check
         run: |
           echo "🔧 Checking code formatting..."
-          cargo fmt --all -- --check
+          if [ -n "$(gofmt -l .)" ]; then
+            echo "❌ Code is not formatted. Run: gofmt -w ."
+            gofmt -l .
+            exit 1
+          fi
+          echo "✅ Code formatting is correct"
 
-      - name: Run cargo clippy
+      - name: Run go vet
         run: |
-          echo "🔍 Running linting checks..."
-          cargo clippy --all-targets --all-features -- -D warnings
+          echo "🔍 Running go vet..."
+          go vet ./...
 
-      - name: Run cargo test
+      - name: Run tests
         run: |
           echo "🧪 Running tests..."
-          cargo test --verbose
+          go test -v -race -coverprofile=coverage.out ./...
 
-      - name: Run cargo build
+      - name: Build application
         run: |
-          echo "🏗️ Building release version..."
-          cargo build --release
+          echo "🏗️ Building application..."
+          go build -v -o chans-trmnl-server .
+          echo "✅ Build successful"
 
-      - name: Validate run script
+      - name: Validate Docker files
         run: |
-          echo "📋 Validating deployment script..."
-          chmod +x run.sh
-          ./run.sh --help
+          echo "📋 Validating Docker files..."
+          if [ ! -f "Dockerfile" ]; then
+            echo "❌ Dockerfile not found"
+            exit 1
+          fi
+          if [ ! -f "podman-compose.yml" ]; then
+            echo "❌ podman-compose.yml not found"
+            exit 1
+          fi
+          echo "✅ Docker files validated"
 
   deploy:
     runs-on: ubuntu-latest
@@ -147,15 +148,11 @@ jobs:
           echo "📦 Creating deployment package..."
           mkdir -p /tmp/deploy
 
-          # Copy only necessary files
-          cp -r src /tmp/deploy/
-          cp Cargo.toml Cargo.lock /tmp/deploy/
-          cp Dockerfile compose.yaml /tmp/deploy/
-          cp run.sh /tmp/deploy/
-          cp .env.example /tmp/deploy/
-
-          # Make run script executable
-          chmod +x /tmp/deploy/run.sh
+          # Copy necessary files
+          cp -r routes /tmp/deploy/
+          cp main.go go.mod go.sum /tmp/deploy/
+          cp Dockerfile podman-compose.yml /tmp/deploy/
+          cp README.md /tmp/deploy/
 
           cd /tmp/deploy
 
@@ -203,21 +200,9 @@ jobs:
             echo "🚀 Starting deployment process..."
             cd ${{ secrets.DEPLOY_DIRECTORY }}
 
-            # Make run script executable
-            chmod +x run.sh
-
-            # Setup environment file
-            if [ ! -f ".env" ]; then
-              echo "📝 Creating environment file..."
-              cp .env.example .env
-              echo "✅ Environment file created from example"
-            else
-              echo "✅ Environment file already exists"
-            fi
-
             # Stop existing containers gracefully
             echo "🛑 Stopping existing containers..."
-            if ./run.sh stop 2>/dev/null; then
+            if podman-compose down 2>/dev/null; then
               echo "✅ Existing containers stopped"
             else
               echo "ℹ️ No existing containers to stop"
@@ -226,18 +211,35 @@ jobs:
             # Clean up if force rebuild is requested
             if [ "${{ env.FORCE_REBUILD }}" = "true" ]; then
               echo "🧹 Force rebuild requested - cleaning up images..."
-              ./run.sh clean || echo "⚠️ Cleanup completed with warnings"
+              podman image prune -f || echo "⚠️ Cleanup completed with warnings"
             fi
 
             # Deploy with the specified profile
             echo "🚀 Deploying with profile: ${{ env.DEPLOY_PROFILE }}"
-            if ./run.sh ${{ env.DEPLOY_PROFILE }}; then
-              echo "✅ Deployment completed successfully!"
-            else
-              echo "❌ Deployment failed"
-              echo "📋 Checking logs..."
-              ./run.sh logs --tail 50 2>/dev/null || true
-              exit 1
+            if [ "${{ env.DEPLOY_PROFILE }}" = "prod" ]; then
+              if podman-compose up -d --build prod; then
+                echo "✅ Production deployment completed successfully!"
+              else
+                echo "❌ Deployment failed"
+                podman-compose logs --tail 50 prod 2>/dev/null || true
+                exit 1
+              fi
+            elif [ "${{ env.DEPLOY_PROFILE }}" = "dev" ]; then
+              if podman-compose up -d --build dev; then
+                echo "✅ Development deployment completed successfully!"
+              else
+                echo "❌ Deployment failed"
+                podman-compose logs --tail 50 dev 2>/dev/null || true
+                exit 1
+              fi
+            elif [ "${{ env.DEPLOY_PROFILE }}" = "both" ]; then
+              if podman-compose up -d --build; then
+                echo "✅ Both prod and dev deployment completed successfully!"
+              else
+                echo "❌ Deployment failed"
+                podman-compose logs --tail 50 2>/dev/null || true
+                exit 1
+              fi
             fi
           EOF
 
@@ -255,35 +257,61 @@ jobs:
 
             # Check container status
             echo "📊 Container status:"
-            if podman ps --filter "name=chans_trmnl_server" --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"; then
+            if podman ps --filter "name=chans-trmnl-server" --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"; then
               echo "✅ Containers are running"
             else
               echo "❌ No containers found"
               echo "📋 Recent logs:"
-              ./run.sh logs --tail 20 2>/dev/null || true
+              podman-compose logs --tail 20 2>/dev/null || true
               exit 1
             fi
 
-            # Test health endpoint
-            echo "🏥 Testing health endpoint..."
-            sleep 5
-            if curl -f -s http://localhost:10802/health >/dev/null; then
-              echo "✅ Health check passed"
-            else
-              echo "❌ Health check failed"
-              echo "🔍 Checking if service is listening..."
-              netstat -tlnp | grep :10802 || true
-              exit 1
+            # Determine which ports to test based on deployment profile
+            PROD_PORT=8080
+            DEV_PORT=8081
+
+            # Test production endpoint if deployed
+            if [ "${{ env.DEPLOY_PROFILE }}" = "prod" ] || [ "${{ env.DEPLOY_PROFILE }}" = "both" ]; then
+              echo "🏥 Testing production endpoints..."
+              sleep 3
+
+              if curl -f -s http://localhost:$PROD_PORT/test >/dev/null; then
+                echo "✅ Production /test endpoint is working"
+                response=$(curl -s http://localhost:$PROD_PORT/test)
+                echo "📄 Response: $response"
+              else
+                echo "❌ Production /test endpoint failed"
+                exit 1
+              fi
+
+              if curl -f -s http://localhost:$PROD_PORT/metrics >/dev/null; then
+                echo "✅ Production /metrics endpoint is working"
+              else
+                echo "❌ Production /metrics endpoint failed"
+                exit 1
+              fi
             fi
 
-            # Test main endpoint
-            echo "📚 Testing Vietnamese learning endpoint..."
-            if response=$(curl -f -s http://localhost:10802/viet-learn-lang); then
-              echo "✅ Vietnamese learning endpoint is working"
-              echo "📄 Sample response: $response"
-            else
-              echo "❌ Vietnamese learning endpoint test failed"
-              exit 1
+            # Test development endpoint if deployed
+            if [ "${{ env.DEPLOY_PROFILE }}" = "dev" ] || [ "${{ env.DEPLOY_PROFILE }}" = "both" ]; then
+              echo "🏥 Testing development endpoints..."
+              sleep 3
+
+              if curl -f -s http://localhost:$DEV_PORT/test >/dev/null; then
+                echo "✅ Development /test endpoint is working"
+                response=$(curl -s http://localhost:$DEV_PORT/test)
+                echo "📄 Response: $response"
+              else
+                echo "❌ Development /test endpoint failed"
+                exit 1
+              fi
+
+              if curl -f -s http://localhost:$DEV_PORT/metrics >/dev/null; then
+                echo "✅ Development /metrics endpoint is working"
+              else
+                echo "❌ Development /metrics endpoint failed"
+                exit 1
+              fi
             fi
 
             echo "🎉 Deployment verification completed successfully!"
@@ -302,7 +330,7 @@ jobs:
             # Show final status
             echo "📊 Final deployment status:"
             cd ${{ secrets.DEPLOY_DIRECTORY }}
-            ./run.sh logs --tail 10 2>/dev/null || true
+            podman-compose logs --tail 10 2>/dev/null || true
 
             echo "✅ Cleanup completed"
           EOF
@@ -313,9 +341,16 @@ jobs:
           if [ "${{ job.status }}" = "success" ]; then
             echo "🎉 Deployment completed successfully!"
             echo "🌐 Service URLs:"
-            echo "   - Health: http://${{ secrets.SERVER_ADDRESS }}:10802/health"
-            echo "   - Vietnamese Learning: http://${{ secrets.SERVER_ADDRESS }}:10802/viet-learn-lang"
-            echo "   - Metrics: http://${{ secrets.SERVER_ADDRESS }}:10802/metrics"
+            if [ "${{ env.DEPLOY_PROFILE }}" = "prod" ] || [ "${{ env.DEPLOY_PROFILE }}" = "both" ]; then
+              echo "   Production:"
+              echo "     - Test: http://${{ secrets.SERVER_ADDRESS }}:8080/test"
+              echo "     - Metrics: http://${{ secrets.SERVER_ADDRESS }}:8080/metrics"
+            fi
+            if [ "${{ env.DEPLOY_PROFILE }}" = "dev" ] || [ "${{ env.DEPLOY_PROFILE }}" = "both" ]; then
+              echo "   Development:"
+              echo "     - Test: http://${{ secrets.SERVER_ADDRESS }}:8081/test"
+              echo "     - Metrics: http://${{ secrets.SERVER_ADDRESS }}:8081/metrics"
+            fi
           else
             echo "❌ Deployment failed!"
             echo "🔍 Check the logs above for details"
