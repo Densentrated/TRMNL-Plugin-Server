@@ -36,7 +36,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v4
         with:
-          go-version: '1.23'
+          go-version: "1.23"
 
       - name: Cache Go dependencies
         uses: actions/cache@v3
@@ -267,8 +267,8 @@ jobs:
             fi
 
             # Determine which ports to test based on deployment profile
-            PROD_PORT=8080
-            DEV_PORT=8081
+            PROD_PORT=10802
+            DEV_PORT=10802
 
             # Test production endpoint if deployed
             if [ "${{ env.DEPLOY_PROFILE }}" = "prod" ] || [ "${{ env.DEPLOY_PROFILE }}" = "both" ]; then
@@ -343,13 +343,13 @@ jobs:
             echo "🌐 Service URLs:"
             if [ "${{ env.DEPLOY_PROFILE }}" = "prod" ] || [ "${{ env.DEPLOY_PROFILE }}" = "both" ]; then
               echo "   Production:"
-              echo "     - Test: http://${{ secrets.SERVER_ADDRESS }}:8080/test"
-              echo "     - Metrics: http://${{ secrets.SERVER_ADDRESS }}:8080/metrics"
+              echo "     - Test: http://${{ secrets.SERVER_ADDRESS }}:10802/test"
+              echo "     - Metrics: http://${{ secrets.SERVER_ADDRESS }}:10802/metrics"
             fi
             if [ "${{ env.DEPLOY_PROFILE }}" = "dev" ] || [ "${{ env.DEPLOY_PROFILE }}" = "both" ]; then
               echo "   Development:"
-              echo "     - Test: http://${{ secrets.SERVER_ADDRESS }}:8081/test"
-              echo "     - Metrics: http://${{ secrets.SERVER_ADDRESS }}:8081/metrics"
+              echo "     - Test: http://${{ secrets.SERVER_ADDRESS }}:10802/test"
+              echo "     - Metrics: http://${{ secrets.SERVER_ADDRESS }}:10802/metrics"
             fi
           else
             echo "❌ Deployment failed!"

@@ -23,6 +23,6 @@ WORKDIR /root/
 # Copy the binary from builder
 COPY --from=builder /app/chans-trmnl-server .
 
-EXPOSE 8080
+EXPOSE 10802
 
 CMD ["./chans-trmnl-server"]

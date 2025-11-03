@@ -21,7 +21,7 @@ A simple Gin-gonic server with Prometheus metrics support.
 go run main.go
 ```
 
-The server will start on `http://localhost:8080`
+The server will start on `http://localhost:10802`
 
 ### Build
 
@@ -37,20 +37,22 @@ go build
 ```bash
 podman-compose up -d prod
 ```
-Server available at: `http://localhost:8080`
+Server available at: `http://localhost:10802`
 
 #### Run in Development Mode
 ```bash
 podman-compose up -d dev
 ```
-Server available at: `http://localhost:8081`
+Server available at: `http://localhost:10802`
 
 #### Run Both Containers
 ```bash
 podman-compose up -d
 ```
-- Production: `http://localhost:8080`
-- Development: `http://localhost:8081`
+- Production: `http://localhost:10802`
+- Development: `http://localhost:10802`
+
+**Note:** You can only run prod OR dev at a time since they both use port 10802.
 
 #### View Logs
 ```bash
@@ -85,12 +87,12 @@ podman build -t chans-trmnl-server .
 
 #### Run Production
 ```bash
-podman run -d --name chans-trmnl-server-prod -p 8080:8080 chans-trmnl-server
+podman run -d --name chans-trmnl-server-prod -p 10802:10802 chans-trmnl-server
 ```
 
 #### Run Development
 ```bash
-podman run -d --name chans-trmnl-server-dev -p 8081:8080 -e GIN_MODE=debug chans-trmnl-server
+podman run -d --name chans-trmnl-server-dev -p 10802:10802 -e GIN_MODE=debug chans-trmnl-server
 ```
 
 ## API Endpoints
@@ -128,12 +130,12 @@ Returns Prometheus metrics including custom request counters.
 ### Environment Variables
 
 - `GIN_MODE` - Set to `release` for production or `debug` for development (default: `release`)
-- Server runs on port `8080` inside the container
+- Server runs on port `10802` inside the container
 
 ### Ports
 
-- Production: `8080`
-- Development: `8081` (when using podman-compose)
+- Both Production and Development: `10802`
+- **Note:** Only one container can run at a time since they share the same port
 
 ## Metrics
 

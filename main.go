@@ -36,5 +36,5 @@ func main() {
 	// Set up routes, passing the counter
 	routes.SetupRoutes(r, CustomCounter)
 
-	r.Run(":8080")
+	r.Run(":10802")
 }
