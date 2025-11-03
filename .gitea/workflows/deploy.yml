@@ -1,0 +1,357 @@
+name: Deploy to Production Server
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Deployment environment"
+        required: true
+        default: "prod"
+        type: choice
+        options:
+          - prod
+          - dev
+          - both
+      force_rebuild:
+        description: "Force rebuild containers"
+        required: false
+        default: false
+        type: boolean
+
+env:
+  DEPLOY_PROFILE: ${{ github.event.inputs.environment || 'prod' }}
+  FORCE_REBUILD: ${{ github.event.inputs.force_rebuild || 'false' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    name: Run Tests and Build Validation
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v4
+        with:
+          go-version: '1.23'
+
+      - name: Cache Go dependencies
+        uses: actions/cache@v3
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-go-
+
+      - name: Download dependencies
+        run: |
+          echo "📦 Downloading Go dependencies..."
+          go mod download
+          go mod verify
+
+      - name: Run go fmt check
+        run: |
+          echo "🔧 Checking code formatting..."
+          if [ -n "$(gofmt -l .)" ]; then
+            echo "❌ Code is not formatted. Run: gofmt -w ."
+            gofmt -l .
+            exit 1
+          fi
+          echo "✅ Code formatting is correct"
+
+      - name: Run go vet
+        run: |
+          echo "🔍 Running go vet..."
+          go vet ./...
+
+      - name: Run tests
+        run: |
+          echo "🧪 Running tests..."
+          go test -v -race -coverprofile=coverage.out ./...
+
+      - name: Build application
+        run: |
+          echo "🏗️ Building application..."
+          go build -v -o chans-trmnl-server .
+          echo "✅ Build successful"
+
+      - name: Validate Docker files
+        run: |
+          echo "📋 Validating Docker files..."
+          if [ ! -f "Dockerfile" ]; then
+            echo "❌ Dockerfile not found"
+            exit 1
+          fi
+          if [ ! -f "podman-compose.yml" ]; then
+            echo "❌ podman-compose.yml not found"
+            exit 1
+          fi
+          echo "✅ Docker files validated"
+
+  deploy:
+    runs-on: ubuntu-latest
+    name: Deploy to Production Server
+    needs: test
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch'
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup SSH
+        run: |
+          echo "🔐 Setting up SSH connection..."
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/id_rsa
+          chmod 600 ~/.ssh/id_rsa
+          ssh-keyscan -H ${{ secrets.SERVER_ADDRESS }} >> ~/.ssh/known_hosts
+
+          # Test SSH connection
+          ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10 ${{ secrets.SERVER_USERNAME }}@${{ secrets.SERVER_ADDRESS }} "echo 'SSH connection successful'"
+
+      - name: Prepare deployment directory
+        run: |
+          ssh -o StrictHostKeyChecking=no ${{ secrets.SERVER_USERNAME }}@${{ secrets.SERVER_ADDRESS }} << 'EOF'
+            set -e
+            echo "📁 Preparing deployment directory..."
+
+            # Create deployment directory if it doesn't exist
+            if [ ! -d "${{ secrets.DEPLOY_DIRECTORY }}" ]; then
+              echo "Creating deployment directory: ${{ secrets.DEPLOY_DIRECTORY }}"
+              mkdir -p ${{ secrets.DEPLOY_DIRECTORY }}
+            fi
+
+            # Create backup of existing deployment
+            if [ -d "${{ secrets.DEPLOY_DIRECTORY }}" ] && [ "$(ls -A ${{ secrets.DEPLOY_DIRECTORY }})" ]; then
+              BACKUP_DIR="${{ secrets.DEPLOY_DIRECTORY }}_backup_$(date +%Y%m%d_%H%M%S)"
+              echo "📦 Creating backup at: $BACKUP_DIR"
+              cp -r ${{ secrets.DEPLOY_DIRECTORY }} $BACKUP_DIR
+
+              # Keep only last 3 backups
+              ls -dt ${{ secrets.DEPLOY_DIRECTORY }}_backup_* 2>/dev/null | tail -n +4 | xargs rm -rf 2>/dev/null || true
+            fi
+
+            echo "✅ Deployment directory prepared"
+          EOF
+
+      - name: Copy files to server
+        run: |
+          echo "📤 Copying project files to server..."
+
+          # Create deployment package
+          echo "📦 Creating deployment package..."
+          mkdir -p /tmp/deploy
+
+          # Copy necessary files
+          cp -r routes /tmp/deploy/
+          cp main.go go.mod go.sum /tmp/deploy/
+          cp Dockerfile podman-compose.yml /tmp/deploy/
+          cp README.md /tmp/deploy/
+
+          cd /tmp/deploy
+
+          # Transfer files using tar for better reliability
+          echo "🚚 Transferring files..."
+          tar czf - . | ssh -o StrictHostKeyChecking=no ${{ secrets.SERVER_USERNAME }}@${{ secrets.SERVER_ADDRESS }} "
+            cd ${{ secrets.DEPLOY_DIRECTORY }} &&
+            echo '📥 Extracting files...' &&
+            tar xzf - &&
+            echo '✅ Files transferred successfully'
+          "
+
+      - name: Install dependencies on server
+        run: |
+          ssh -o StrictHostKeyChecking=no ${{ secrets.SERVER_USERNAME }}@${{ secrets.SERVER_ADDRESS }} << 'EOF'
+            set -e
+            echo "🔧 Installing/updating dependencies..."
+
+            # Check for podman
+            if ! command -v podman >/dev/null 2>&1; then
+              echo "❌ Podman not found. Please install podman on the server."
+              exit 1
+            fi
+
+            # Check for podman-compose
+            if ! command -v podman-compose >/dev/null 2>&1; then
+              echo "📦 Installing podman-compose..."
+              if command -v pip3 >/dev/null 2>&1; then
+                pip3 install --user podman-compose
+              elif command -v pipx >/dev/null 2>&1; then
+                pipx install podman-compose
+              else
+                echo "⚠️ Neither pip3 nor pipx found. You may need to install podman-compose manually."
+              fi
+            fi
+
+            echo "✅ Dependencies check completed"
+          EOF
+
+      - name: Deploy application
+        run: |
+          ssh -o StrictHostKeyChecking=no ${{ secrets.SERVER_USERNAME }}@${{ secrets.SERVER_ADDRESS }} << 'EOF'
+            set -e
+
+            echo "🚀 Starting deployment process..."
+            cd ${{ secrets.DEPLOY_DIRECTORY }}
+
+            # Stop existing containers gracefully
+            echo "🛑 Stopping existing containers..."
+            if podman-compose down 2>/dev/null; then
+              echo "✅ Existing containers stopped"
+            else
+              echo "ℹ️ No existing containers to stop"
+            fi
+
+            # Clean up if force rebuild is requested
+            if [ "${{ env.FORCE_REBUILD }}" = "true" ]; then
+              echo "🧹 Force rebuild requested - cleaning up images..."
+              podman image prune -f || echo "⚠️ Cleanup completed with warnings"
+            fi
+
+            # Deploy with the specified profile
+            echo "🚀 Deploying with profile: ${{ env.DEPLOY_PROFILE }}"
+            if [ "${{ env.DEPLOY_PROFILE }}" = "prod" ]; then
+              if podman-compose up -d --build prod; then
+                echo "✅ Production deployment completed successfully!"
+              else
+                echo "❌ Deployment failed"
+                podman-compose logs --tail 50 prod 2>/dev/null || true
+                exit 1
+              fi
+            elif [ "${{ env.DEPLOY_PROFILE }}" = "dev" ]; then
+              if podman-compose up -d --build dev; then
+                echo "✅ Development deployment completed successfully!"
+              else
+                echo "❌ Deployment failed"
+                podman-compose logs --tail 50 dev 2>/dev/null || true
+                exit 1
+              fi
+            elif [ "${{ env.DEPLOY_PROFILE }}" = "both" ]; then
+              if podman-compose up -d --build; then
+                echo "✅ Both prod and dev deployment completed successfully!"
+              else
+                echo "❌ Deployment failed"
+                podman-compose logs --tail 50 2>/dev/null || true
+                exit 1
+              fi
+            fi
+          EOF
+
+      - name: Verify deployment
+        run: |
+          ssh -o StrictHostKeyChecking=no ${{ secrets.SERVER_USERNAME }}@${{ secrets.SERVER_ADDRESS }} << 'EOF'
+            set -e
+
+            echo "🔍 Verifying deployment..."
+            cd ${{ secrets.DEPLOY_DIRECTORY }}
+
+            # Wait for containers to fully start
+            echo "⏳ Waiting for containers to start..."
+            sleep 10
+
+            # Check container status
+            echo "📊 Container status:"
+            if podman ps --filter "name=chans-trmnl-server" --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"; then
+              echo "✅ Containers are running"
+            else
+              echo "❌ No containers found"
+              echo "📋 Recent logs:"
+              podman-compose logs --tail 20 2>/dev/null || true
+              exit 1
+            fi
+
+            # Determine which ports to test based on deployment profile
+            PROD_PORT=8080
+            DEV_PORT=8081
+
+            # Test production endpoint if deployed
+            if [ "${{ env.DEPLOY_PROFILE }}" = "prod" ] || [ "${{ env.DEPLOY_PROFILE }}" = "both" ]; then
+              echo "🏥 Testing production endpoints..."
+              sleep 3
+
+              if curl -f -s http://localhost:$PROD_PORT/test >/dev/null; then
+                echo "✅ Production /test endpoint is working"
+                response=$(curl -s http://localhost:$PROD_PORT/test)
+                echo "📄 Response: $response"
+              else
+                echo "❌ Production /test endpoint failed"
+                exit 1
+              fi
+
+              if curl -f -s http://localhost:$PROD_PORT/metrics >/dev/null; then
+                echo "✅ Production /metrics endpoint is working"
+              else
+                echo "❌ Production /metrics endpoint failed"
+                exit 1
+              fi
+            fi
+
+            # Test development endpoint if deployed
+            if [ "${{ env.DEPLOY_PROFILE }}" = "dev" ] || [ "${{ env.DEPLOY_PROFILE }}" = "both" ]; then
+              echo "🏥 Testing development endpoints..."
+              sleep 3
+
+              if curl -f -s http://localhost:$DEV_PORT/test >/dev/null; then
+                echo "✅ Development /test endpoint is working"
+                response=$(curl -s http://localhost:$DEV_PORT/test)
+                echo "📄 Response: $response"
+              else
+                echo "❌ Development /test endpoint failed"
+                exit 1
+              fi
+
+              if curl -f -s http://localhost:$DEV_PORT/metrics >/dev/null; then
+                echo "✅ Development /metrics endpoint is working"
+              else
+                echo "❌ Development /metrics endpoint failed"
+                exit 1
+              fi
+            fi
+
+            echo "🎉 Deployment verification completed successfully!"
+          EOF
+
+      - name: Post-deployment cleanup
+        if: always()
+        run: |
+          ssh -o StrictHostKeyChecking=no ${{ secrets.SERVER_USERNAME }}@${{ secrets.SERVER_ADDRESS }} << 'EOF' || true
+            echo "🧹 Post-deployment cleanup..."
+
+            # Clean up old Docker images (keep last 3)
+            echo "🗑️ Cleaning up old container images..."
+            podman image prune -f 2>/dev/null || true
+
+            # Show final status
+            echo "📊 Final deployment status:"
+            cd ${{ secrets.DEPLOY_DIRECTORY }}
+            podman-compose logs --tail 10 2>/dev/null || true
+
+            echo "✅ Cleanup completed"
+          EOF
+
+      - name: Notify deployment status
+        if: always()
+        run: |
+          if [ "${{ job.status }}" = "success" ]; then
+            echo "🎉 Deployment completed successfully!"
+            echo "🌐 Service URLs:"
+            if [ "${{ env.DEPLOY_PROFILE }}" = "prod" ] || [ "${{ env.DEPLOY_PROFILE }}" = "both" ]; then
+              echo "   Production:"
+              echo "     - Test: http://${{ secrets.SERVER_ADDRESS }}:8080/test"
+              echo "     - Metrics: http://${{ secrets.SERVER_ADDRESS }}:8080/metrics"
+            fi
+            if [ "${{ env.DEPLOY_PROFILE }}" = "dev" ] || [ "${{ env.DEPLOY_PROFILE }}" = "both" ]; then
+              echo "   Development:"
+              echo "     - Test: http://${{ secrets.SERVER_ADDRESS }}:8081/test"
+              echo "     - Metrics: http://${{ secrets.SERVER_ADDRESS }}:8081/metrics"
+            fi
+          else
+            echo "❌ Deployment failed!"
+            echo "🔍 Check the logs above for details"
+          fi
